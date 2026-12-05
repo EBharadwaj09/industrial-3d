@@ -1,0 +1,99 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Warehouse Stock 3D</title>
+<style>
+body{margin:0;font-family:system-ui;background:#14171c;color:#e6e8eb;display:flex;flex-wrap:wrap;height:100vh}
+aside{width:300px;box-sizing:border-box;padding:18px;background:#1d222a;border-right:4px solid #f2b705;overflow:auto;height:100%}
+main{flex:1;min-width:300px;height:100%}canvas{display:block}
+h1{font-size:19px;margin:0 0 12px;color:#f2b705}
+input,select,button{font:inherit;width:100%;box-sizing:border-box;margin:4px 0;padding:8px;background:#2a313c;color:#fff;border:1px solid #475163;border-radius:4px}
+button{background:#f2b705;color:#14171c;font-weight:600;cursor:pointer;border:0}
+pre{white-space:pre-wrap;font-size:13px}#msg{color:#ff7a6b}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<aside><h1>Warehouse Stock 3D</h1><form id="form"><input name="bin" type="number" min="1" max="12" placeholder="Bin (1-12)" required><input name="qty" type="number" min="1" max="8" placeholder="Cartons" required><button value="in">Stock in</button><button value="out">Stock out</button></form><p id="msg"></p><pre id="info"></pre></aside>
+<main id="view"></main>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const view = document.getElementById('view');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x14171c);
+scene.fog = new THREE.Fog(0x14171c, 30, 70);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200);
+camera.position.set(11, 10, 15);
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.shadowMap.enabled = true;
+view.append(renderer.domElement);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 1.5, 0);
+const resize = () => {
+  renderer.setSize(view.clientWidth, view.clientHeight);
+  camera.aspect = view.clientWidth / view.clientHeight;
+  camera.updateProjectionMatrix();
+};
+addEventListener('resize', resize); resize();
+
+scene.add(new THREE.HemisphereLight(0xcfd8e6, 0x30302a, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 2);
+sun.position.set(8, 14, 6); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -15, right: 15, top: 15, bottom: -15 });
+scene.add(sun);
+
+const mat = (color, extra) => new THREE.MeshStandardMaterial({ color, metalness: 0.45, roughness: 0.5, ...extra });
+function add(parent, geometry, material, x = 0, y = 0, z = 0) {
+  const m = new THREE.Mesh(geometry, material);
+  m.position.set(x, y, z); m.castShadow = m.receiveShadow = true;
+  parent.add(m); return m;
+}
+const box = (a, b, c) => new THREE.BoxGeometry(a, b, c);
+const cyl = (r, h) => new THREE.CylinderGeometry(r, r, h, 32);
+add(scene, box(30, 0.2, 22), mat(0x3a3f47, { metalness: 0.1 }), 0, -0.1, 0);
+scene.add(new THREE.GridHelper(30, 30, 0x6b5a1e, 0x4a505a));
+
+function label(text, x, y, z) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+  const g = c.getContext('2d'); g.font = 'bold 30px system-ui'; g.fillStyle = '#fff'; g.textAlign = 'center';
+  g.fillText(text, 128, 42);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c) }));
+  s.scale.set(3, 0.75, 1); s.position.set(x, y, z); return s;
+}
+
+// Everything that depends on server data goes in this group and is redrawn.
+const live = new THREE.Group(); scene.add(live);
+let tick = () => {};
+const info = document.getElementById('info');
+const msg = document.getElementById('msg');
+function clear() {
+  live.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); });
+  live.clear();
+}
+
+for (let row = 0; row < 3; row++) {
+  for (const x of [-7.2, -3.6, 0, 3.6, 7.2]) add(scene, box(0.15, 3, 1.6), mat(0x1f5fbf), x, 1.5, row * 4 - 4);
+  add(scene, box(14.6, 0.12, 1.7), mat(0xe8701a), 0, 0.5, row * 4 - 4);
+}
+function draw(bins) {
+  for (const { id, qty } of bins) {
+    const x = ((id - 1) % 4) * 3.6 - 5.4, z = Math.floor((id - 1) / 4) * 4 - 4;
+    for (let i = 0; i < qty; i++) add(live, box(0.68, 0.68, 0.9), mat(0xb98a55, { metalness: 0 }), x - 1.15 + (i % 4) * 0.76, 0.9 + Math.floor(i / 4) * 0.7, z);
+    live.add(label(`Bin ${id}: ${qty}`, x, 3.3, z));
+  }
+  info.textContent = `Total cartons: ${bins.reduce((s, b) => s + b.qty, 0)}`;
+}
+
+async function load(body) {
+  const res = await fetch(body ? '/api/action' : '/api/state', body && { method: 'POST', body: JSON.stringify(body) });
+  const data = await res.json();
+  msg.textContent = res.ok ? '' : data.error;
+  if (res.ok) { clear(); draw(data); }
+}
+document.getElementById('form').onsubmit = (e) => {
+  e.preventDefault();
+  load({ ...Object.fromEntries(new FormData(e.target)), type: e.submitter.value });
+};
+load();
+setInterval(() => load(), 5000);
+renderer.setAnimationLoop((t) => { tick(t / 1000); controls.update(); renderer.render(scene, camera); });
+</script>
